@@ -1,4 +1,3 @@
-@GrabResolver(name='central', root='https://repo.maven.apache.org/maven2/')
 // renovate: depName=io.wcm.devops.conga.plugins:conga-aem-crypto-cli
 @Grab(group="io.wcm.devops.conga.plugins", module="conga-aem-crypto-cli", version="2.20.2")
 import groovy.io.FileType
@@ -9,6 +8,8 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import io.wcm.devops.conga.plugins.aem.tooling.crypto.cli.CryptoKeys
 import io.wcm.devops.conga.plugins.aem.tooling.crypto.cli.AnsibleVault
+import org.eclipse.aether.artifact.DefaultArtifact
+import org.eclipse.aether.resolution.VersionRangeRequest
 
 def rootDir = new File(request.getOutputDirectory() + "/" + request.getArtifactId())
 def defaultFileReferenceDir = new File(request.getOutputDirectory())
@@ -34,10 +35,49 @@ if (optionVagrant == "y" && optionAnsible != "y") {
 assert new File(rootDir, "pom.xml").delete()
 
 
-// insert latest version of io.wcm.maven.aem-global-parent available on maven central
-def metadata = new XmlSlurper().parse("https://repo1.maven.org/maven2/io/wcm/maven/io.wcm.maven.aem-global-parent/maven-metadata.xml")
-def wcmioAemGlobalParentLatestVersion = metadata.versioning.latest.toString()
-assert wcmioAemGlobalParentLatestVersion != null && wcmioAemGlobalParentLatestVersion != ""
+/**
+ * Get latest release version of the given artifact.
+ */
+def getLatestReleaseVersion(groupId, artifactId) {
+  def repositorySystem = request.hasProperty("repositorySystem") ? request.repositorySystem : null
+  def repositorySession = request.hasProperty("repositorySession") ? request.repositorySession : null
+  def remoteRepositories = request.hasProperty("remoteRepositories") ? request.remoteRepositories : null
+  def latestVersion
+  if (repositorySystem && repositorySession && remoteRepositories) {
+    // resolve via Maven resolver to respect configured repositories, mirrors, proxies, authentication and offline mode
+    def artifact = new DefaultArtifact(groupId, artifactId, "pom", "[0,)")
+    def rangeResult = repositorySystem.resolveVersionRange(repositorySession,
+        new VersionRangeRequest(artifact, remoteRepositories, null))
+    def releaseVersions = rangeResult.versions.findAll { !it.toString().endsWith("-SNAPSHOT") }
+    latestVersion = releaseVersions ? releaseVersions.last().toString() : null
+  }
+  else {
+    // fallback if Maven resolver is not available (e.g. in archetype:integration-test):
+    // try Google mirror of Maven Central first to reduce requests to Maven Central (rate limiting),
+    // and Maven Central for versions not yet synced to the mirror
+    def groupPath = groupId.replace('.', '/')
+    for (repoUrl in ["https://maven-central.storage-download.googleapis.com/maven2", "https://repo1.maven.org/maven2"]) {
+      def metadataUrl = "${repoUrl}/${groupPath}/${artifactId}/maven-metadata.xml"
+      try {
+        latestVersion = new XmlSlurper().parse(metadataUrl).versioning.release.toString()
+        if (latestVersion) {
+          println "Latest release version of ${groupId}:${artifactId}: ${latestVersion} (from ${metadataUrl})"
+          break
+        }
+      }
+      catch (Exception ex) {
+        println "Unable to read ${metadataUrl}: ${ex}"
+      }
+    }
+  }
+  if (!latestVersion) {
+    throw new RuntimeException("Unable to resolve latest release version of ${groupId}:${artifactId}.")
+  }
+  return latestVersion
+}
+
+// insert latest release version of io.wcm.maven.aem-global-parent
+def wcmioAemGlobalParentLatestVersion = getLatestReleaseVersion("io.wcm.maven", "io.wcm.maven.aem-global-parent")
 def pomContent = configurationPom.getText("UTF-8")
 pomContent = pomContent.replaceAll("WCMIO_AEM_GLOBAL_PARENT_LATEST_VERSION", wcmioAemGlobalParentLatestVersion)
 configurationPom.newWriter("UTF-8").withWriter { w ->
