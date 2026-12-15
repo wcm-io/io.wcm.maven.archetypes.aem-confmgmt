@@ -1,4 +1,3 @@
-@GrabResolver(name='central', root='https://repo.maven.apache.org/maven2/')
 // renovate: depName=io.wcm.devops.conga.plugins:conga-aem-crypto-cli
 @Grab(group="io.wcm.devops.conga.plugins", module="conga-aem-crypto-cli", version="2.20.2")
 import groovy.io.FileType
@@ -34,9 +33,23 @@ if (optionVagrant == "y" && optionAnsible != "y") {
 assert new File(rootDir, "pom.xml").delete()
 
 
-// insert latest version of io.wcm.maven.aem-global-parent available on maven central
-def metadata = new XmlSlurper().parse("https://repo1.maven.org/maven2/io/wcm/maven/io.wcm.maven.aem-global-parent/maven-metadata.xml")
-def wcmioAemGlobalParentLatestVersion = metadata.versioning.latest.toString()
+// insert latest version of io.wcm.maven.aem-global-parent available on maven central:
+// try Google mirror of Maven Central first to reduce requests to Maven Central (rate limiting),
+// and Maven Central for versions not yet synced to the mirror
+def wcmioAemGlobalParentLatestVersion
+for (repoUrl in ["https://maven-central.storage-download.googleapis.com/maven2", "https://repo1.maven.org/maven2"]) {
+  def metadataUrl = "${repoUrl}/io/wcm/maven/io.wcm.maven.aem-global-parent/maven-metadata.xml"
+  try {
+    wcmioAemGlobalParentLatestVersion = new XmlSlurper().parse(metadataUrl).versioning.latest.toString()
+    if (wcmioAemGlobalParentLatestVersion) {
+      println "Latest version of io.wcm.maven:io.wcm.maven.aem-global-parent: ${wcmioAemGlobalParentLatestVersion} (from ${metadataUrl})"
+      break
+    }
+  }
+  catch (Exception ex) {
+    println "Unable to read ${metadataUrl}: ${ex}"
+  }
+}
 assert wcmioAemGlobalParentLatestVersion != null && wcmioAemGlobalParentLatestVersion != ""
 def pomContent = configurationPom.getText("UTF-8")
 pomContent = pomContent.replaceAll("WCMIO_AEM_GLOBAL_PARENT_LATEST_VERSION", wcmioAemGlobalParentLatestVersion)
