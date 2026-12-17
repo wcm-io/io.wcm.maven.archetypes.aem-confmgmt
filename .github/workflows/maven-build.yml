@@ -36,11 +36,10 @@ jobs:
 
     steps:
       - name: Maven Build
-        uses: wcm-io-devops/github-action-maven-build@v1
+        uses: wcm-io-devops/github-action-maven-build@main
         with:
           java-version: ${{ matrix.java }}
           maven-executable: ./mvnw
           maven-additional-args: |
-            -Darchetype.test.settingsFile=./.maven-settings.xml
             -Dgroovy.grape.report.downloads=true
             -Dgrape.config=.grape-config.xml
